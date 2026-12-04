@@ -26,6 +26,7 @@ app = FastAPI(
     title="SupplySphere Planning & Analytics",
     version="1.0.0",
     description="Stateless MRP, reorder point, forecasting, capacity and operations analytics.",
+    telemetry={"logs": False},
 )
 STARTED = time.time()
 COUNTERS: dict[str, int] = {}
