@@ -1,0 +1,21 @@
+flowchart LR
+  subgraph Procure
+    A[Supplier] -->|ASN / delivery| B[Goods receipt]
+    PO[Purchase order<br/>approval limits] -->|EDI 850 / API mock| A
+  end
+  B -->|accepted qty → new lot| L[(Stock lots<br/>FIFO)]
+  B -->|RECEIPT +qty| LED[(Stock ledger<br/>append-only)]
+  L --- BAL[(Stock balance<br/>onHand / reserved)]
+  WO[Work order<br/>BOM version] -->|reserve all-or-nothing| BAL
+  WO -->|output: backflush FIFO| L
+  WO -->|ISSUE −qty| LED
+  WO --> BT[Production batch<br/>QUARANTINE lot]
+  BT -->|PRODUCTION_OUTPUT +qty| LED
+  BT --> QC{Quality<br/>PASS / HOLD / FAIL / RELEASE}
+  QC -->|RELEASED → lot AVAILABLE| D[Dispatch<br/>allocate → ship]
+  QC -->|REJECTED| SC[Scrap<br/>SCRAP −qty]
+  D -->|DISPATCH −qty| LED
+  D -->|label, tracking| CAR[Carrier mock]
+  CAR -. signed webhook .-> D
+  LED & BAL & L --> REC[Reconciliation<br/>Σledger = Σlots = balance]
+  BAL & PO & WO --> MRP[FastAPI MRP & analytics]

@@ -1,0 +1,110 @@
+# SupplySphere â€” local / production-like stack.
+#   cp .env.example .env && docker compose up --build
+#   UI http://localhost:3015   API http://localhost:4015/api/docs   Planning http://localhost:8015/docs
+name: supplysphere
+
+x-api-env: &api-env
+  NODE_ENV: production
+  DATABASE_URL: postgresql://${POSTGRES_USER:-supplysphere}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-supplysphere}
+  REDIS_URL: redis://redis:6379
+  PLANNING_SERVICE_URL: http://planning:8000
+  JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET in .env}
+  SHIPPING_WEBHOOK_SECRET: ${SHIPPING_WEBHOOK_SECRET:?set SHIPPING_WEBHOOK_SECRET in .env}
+  CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3015}
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  MOCK_FAILURE_RATE: ${MOCK_FAILURE_RATE:-0}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-supplysphere}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-supplysphere}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    # Not published to the host: only reachable on the internal network (private DB access).
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  planning:
+    build: ./services/planning
+    ports: ["8015:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    restart: unless-stopped
+
+  # One-shot: apply migrations (and seed synthetic demo data when SEED_DEMO=true), then exit.
+  migrate:
+    build: { context: ., dockerfile: apps/api/Dockerfile }
+    command: ["sh", "-c", "node dist/scripts/migrate.js && if [ \"$${SEED_DEMO}\" = \"true\" ]; then node dist/prisma/seed.js; fi"]
+    environment:
+      <<: *api-env
+      SEED_DEMO: ${SEED_DEMO:-true}
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+
+  api:
+    build: { context: ., dockerfile: apps/api/Dockerfile }
+    environment: *api-env
+    ports: ["4015:4000"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+      planning: { condition: service_healthy }
+    restart: unless-stopped
+
+  worker:
+    build: { context: ., dockerfile: apps/api/Dockerfile }
+    environment: *api-env
+    command: ["node", "dist/src/worker.js"]
+    healthcheck:
+      test: ["CMD-SHELL", "kill -0 1"]
+      interval: 15s
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args: { API_URL: http://api:4000 }
+    ports: ["3015:3000"]
+    depends_on:
+      api: { condition: service_healthy }
+    restart: unless-stopped
+
+  # Optional TLS-terminating reverse proxy for a production-like setup: docker compose --profile proxy up
+  nginx:
+    image: nginx:1.27-alpine
+    profiles: [proxy]
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./infra/nginx/certs:/etc/nginx/certs:ro
+    depends_on: [web, api]
+
+volumes:
+  pgdata:
+  redisdata:

@@ -1,0 +1,14 @@
+# Domain ownership — reviews from these teams are required on protected branches.
+*                                   @supplysphere/platform
+/apps/api/src/lib/stock.ts          @supplysphere/inventory-ledger @supplysphere/platform
+/apps/api/src/modules/inventory.ts  @supplysphere/inventory-ledger
+/apps/api/src/modules/production.ts @supplysphere/manufacturing
+/apps/api/src/modules/bom.ts        @supplysphere/manufacturing
+/apps/api/src/modules/quality.ts    @supplysphere/quality
+/apps/api/src/modules/purchasing.ts @supplysphere/procurement
+/apps/api/src/modules/dispatch.ts   @supplysphere/logistics
+/apps/api/prisma/                   @supplysphere/inventory-ledger @supplysphere/platform
+/services/planning/                 @supplysphere/planning-analytics
+/apps/web/                          @supplysphere/frontend
+/.github/                           @supplysphere/platform
+/infra/                             @supplysphere/platform

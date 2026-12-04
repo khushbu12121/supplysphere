@@ -1,0 +1,10 @@
+# Example scrape config (future use). API exposes Prometheus text at /metrics.
+scrape_configs:
+  - job_name: supplysphere-api
+    metrics_path: /metrics
+    static_configs: [{ targets: ["api:4000"] }]
+# Suggested alerts (see docs/DEPLOYMENT.md#monitoring):
+#  - /ready non-200 for 2m
+#  - rate(http_requests_total{status=~"5.."}[5m]) > 0.05 * rate(http_requests_total[5m])
+#  - supplysphere_events_total{event="job_failed:supplier.sendPO"} increasing
+#  - GET /api/v1/ops/incidents → STOCK_MISMATCH count > 0 (hourly synthetic check)

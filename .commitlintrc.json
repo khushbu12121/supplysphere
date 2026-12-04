@@ -1,0 +1,7 @@
+{
+  "extends": ["@commitlint/config-conventional"],
+  "rules": {
+    "scope-enum": [2, "always", ["api", "web", "planning", "ledger", "procurement", "production", "quality", "dispatch", "integrations", "db", "infra", "ci", "docs", "deps"]],
+    "subject-case": [2, "never", ["upper-case"]]
+  }
+}

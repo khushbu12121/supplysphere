@@ -1,0 +1,33 @@
+flowchart LR
+  subgraph Users
+    P[Procurement / Finance]
+    W[Warehouse operator]
+    PL[Production planner]
+    Q[Quality inspector]
+    S[Supplier portal user]
+  end
+  subgraph Edge
+    N[nginx<br/>TLS, rate limit, request id]
+  end
+  subgraph App["SupplySphere (docker compose)"]
+    WEB[Next.js 15 web<br/>App Router · TanStack Query]
+    API[Express API<br/>REST /api/v1 · RBAC · workflows]
+    WK[Worker<br/>BullMQ consumer]
+    PLN[FastAPI planning & analytics<br/>stateless compute]
+    PG[(PostgreSQL 16<br/>system of record)]
+    R[(Redis 7<br/>queue + cache)]
+  end
+  subgraph Sandboxes["External (SANDBOX MOCKS)"]
+    SUP[Supplier API mock]
+    CAR[Carrier / shipping mock]
+  end
+  Users --> N --> WEB
+  WEB -- "/api/v1 (same-origin rewrite)" --> API
+  API --> PG
+  API --> R
+  WK --> R
+  WK --> PG
+  API -- "dataset → JSON result" --> PLN
+  WK -- "PO transmission (retry, idempotency key)" --> SUP
+  API -- "label booking (idempotency key)" --> CAR
+  CAR -. "signed webhook (HMAC)" .-> API

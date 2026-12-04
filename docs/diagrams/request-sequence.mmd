@@ -1,0 +1,24 @@
+sequenceDiagram
+  autonumber
+  participant B as Browser (planner)
+  participant N as Next.js
+  participant A as Express API
+  participant DB as PostgreSQL
+  B->>N: POST /api/v1/work-orders/:id/reserve (Bearer JWT)
+  N->>A: rewrite → api:4000
+  A->>A: request id · helmet · JSON parse · authenticate (JWT → load user + warehouse scope)
+  A->>A: requirePerm("wo:plan") · assertWarehouseAccess
+  A->>DB: BEGIN, then SELECT … FROM "WorkOrder" FOR UPDATE
+  A->>A: explode BOM (unit conversion + scrap), sort lines by itemId
+  loop each component (fixed order)
+    A->>DB: UPDATE StockBalance SET reserved = reserved + q WHERE onHand − reserved ≥ q
+    DB-->>A: 1 row (reserved) / 0 rows (shortage)
+  end
+  alt any shortage
+    A->>DB: ROLLBACK (all-or-nothing)
+    A-->>B: 409 INSUFFICIENT_MATERIAL {shortages}
+  else all reserved
+    A->>DB: INSERT MaterialReservation, UPDATE WorkOrder status, INSERT AuditLog, COMMIT
+    A-->>B: 200 {data: workOrder}
+  end
+  B->>B: TanStack Query invalidates work-orders, inventory, dashboard

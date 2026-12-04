@@ -1,0 +1,12 @@
+{
+  "name": "supplysphere",
+  "private": true,
+  "description": "SupplySphere — procurement, warehouse, production planning & quality management",
+  "scripts": {
+    "install:all": "npm --prefix apps/api ci && npm --prefix apps/web ci && pip install -r services/planning/requirements-dev.txt",
+    "test": "npm --prefix apps/api test && (cd services/planning && pytest) && npm --prefix apps/web test",
+    "e2e": "npm --prefix apps/web run e2e",
+    "docs:api": "node scripts/gen-api-docs.mjs",
+    "typecheck": "npm --prefix apps/api run typecheck && npm --prefix apps/web run typecheck"
+  }
+}

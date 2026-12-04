@@ -1,0 +1,32 @@
+erDiagram
+  Plant ||--o{ Warehouse : has
+  Plant ||--o{ WorkCenter : has
+  Warehouse ||--o{ Bin : has
+  Warehouse ||--o{ StockBalance : holds
+  Item ||--o{ StockBalance : "balance per warehouse"
+  Item ||--o{ StockLot : "lots (FIFO)"
+  Item ||--o{ Bom : "product of"
+  Bom ||--|{ BomLine : contains
+  Item ||--o{ BomLine : "component in"
+  Supplier ||--o{ PurchaseOrder : receives
+  Supplier ||--o{ User : "portal users"
+  PurchaseOrder ||--|{ PurchaseOrderLine : has
+  PurchaseOrder ||--o{ GoodsReceipt : "received by"
+  GoodsReceipt ||--|{ GoodsReceiptLine : has
+  PurchaseOrderLine ||--o{ GoodsReceiptLine : fulfils
+  GoodsReceiptLine ||--|| StockLot : "creates lot"
+  Bom ||--o{ WorkOrder : "version used"
+  WorkCenter ||--o{ WorkOrder : runs
+  WorkOrder ||--o{ MaterialReservation : reserves
+  WorkOrder ||--o{ ProductionBatch : produces
+  ProductionBatch ||--o{ MaterialConsumption : consumed
+  StockLot ||--o{ MaterialConsumption : "drawn from"
+  ProductionBatch ||--|| StockLot : "finished lot"
+  ProductionBatch ||--o{ QualityInspection : inspected
+  ProductionBatch ||--o{ DispatchLine : shipped
+  DispatchOrder ||--|{ DispatchLine : has
+  DispatchOrder ||--o{ Shipment : "carrier label"
+  StockLedger }o--|| Item : "movement of"
+  User ||--o{ UserWarehouse : "scoped to"
+  Warehouse ||--o{ UserWarehouse : ""
+  User ||--o{ RefreshToken : sessions

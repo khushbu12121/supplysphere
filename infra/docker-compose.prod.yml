@@ -1,0 +1,14 @@
+# Production overrides: pre-built images from the registry, no published DB/Redis/API ports,
+# resource limits, and log rotation. Used by infra/scripts/deploy.sh.
+x-img: &logging
+  logging: { driver: json-file, options: { max-size: "20m", max-file: "5" } }
+
+services:
+  postgres: { <<: *logging, ports: [] }
+  redis: { <<: *logging }
+  planning: { <<: *logging, image: "ghcr.io/OWNER/supplysphere-planning:${IMAGE_TAG}", ports: [] }
+  migrate: { <<: *logging, image: "ghcr.io/OWNER/supplysphere-api:${IMAGE_TAG}", environment: { SEED_DEMO: "false" } }
+  api: { <<: *logging, image: "ghcr.io/OWNER/supplysphere-api:${IMAGE_TAG}", ports: ["127.0.0.1:4000:4000"], deploy: { resources: { limits: { memory: 768M } } } }
+  worker: { <<: *logging, image: "ghcr.io/OWNER/supplysphere-api:${IMAGE_TAG}" }
+  web: { <<: *logging, image: "ghcr.io/OWNER/supplysphere-web:${IMAGE_TAG}", ports: ["127.0.0.1:3000:3000"] }
+  nginx: { <<: *logging, profiles: [] }
