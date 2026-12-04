@@ -118,7 +118,7 @@ jobs:
       - name: Dependency audit (pip)
         run: pip install pip-audit && pip-audit -r services/planning/requirements.txt
       - name: Filesystem & IaC scan (Trivy)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with: { scan-type: fs, severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true }
 
   docker:
@@ -131,5 +131,5 @@ jobs:
       - run: docker build -f apps/web/Dockerfile -t supplysphere-web:ci .
       - run: docker build -t supplysphere-planning:ci services/planning
       - name: Image vulnerability scan
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with: { image-ref: "supplysphere-api:ci", severity: "CRITICAL", exit-code: "1", ignore-unfixed: true }
