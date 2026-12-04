@@ -1,191 +1,741 @@
 # SupplySphere
 
-**Procurement, warehouse, production planning & quality management platform** — Project 15 technical assessment.
+**Procurement, Warehouse, Production Planning & Quality Management Platform**
 
-Manufacturers manage suppliers, purchase orders, goods receipt, raw materials, warehouses, versioned bills of material, production work orders, material reservations, production batches, quality inspections, finished goods and dispatch — all connected through one append-only stock ledger with batch-level traceability from supplier lot to customer shipment.
+SupplySphere is a full-stack manufacturing and supply-chain management platform developed as **Project 15 — Technical Assessment**.
 
-> Local build only. Nothing has been deployed, committed or pushed. Deployment and Git configuration are included for future use.
+It brings procurement, supplier management, warehouse inventory, production planning, quality control and dispatch operations together in one system. It provides end-to-end batch traceability, role-based access control and an append-only inventory ledger to maintain reliable stock records.
 
-![Dashboard](docs/screenshots/02-dashboard-admin.png)
+Manufacturers can manage suppliers, purchase orders, goods receipts, raw materials, warehouses, versioned bills of materials, production work orders, material reservations, production batches, quality inspections, finished goods and customer shipments through a connected workflow.
+
+> **Project status:** The application has been built and tested locally, and its source code is maintained in GitHub. Its GitHub Actions CI pipeline has successfully completed all six jobs. No production/cloud deployment has been performed. Deployment configuration and workflows are included for future use.
+
+**GitHub Repository:** https://github.com/khushbu12121/supplysphere
+
+![SupplySphere Dashboard](docs/screenshots/02-dashboard-admin.png)
+
+---
 
 ## Contents
-1. [Stack](#stack) · 2. [Architecture](#architecture) · 3. [Folder structure](#folder-structure) · 4. [Database design](#database-design) · 5. [Run it](#run-it) · 6. [Demo users](#demo-users) · 7. [Workflows](#workflows-to-try) · 8. [Tests](#tests) · 9. [API docs](#api-documentation) · 10. [Assessment map](#assessment-map) · 11. [Deployment](#deployment-future-use) · 12. [Limitations & mocks](#known-limitations-and-mocked-integrations)
 
-## Stack
-| Layer | Technology |
+1. [Technology Stack](#technology-stack)
+2. [System Architecture](#system-architecture)
+3. [Project Structure](#project-structure)
+4. [Database Design](#database-design)
+5. [Getting Started](#getting-started)
+6. [Demo Accounts](#demo-accounts)
+7. [Key Workflows](#key-workflows)
+8. [Incident Simulation and Recovery](#incident-simulation-and-recovery)
+9. [Testing and Verification](#testing-and-verification)
+10. [API Documentation](#api-documentation)
+11. [Assessment Mapping](#assessment-mapping)
+12. [Deployment](#deployment)
+13. [Known Limitations](#known-limitations)
+
+---
+
+## Technology Stack
+
+| Layer | Technologies |
 |---|---|
-| Frontend | Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS, TanStack Query v5, Zod, Recharts, lucide icons |
-| Core API | Node.js 22, Express 4, TypeScript, Zod validation, JWT (access) + rotating refresh tokens, RBAC, pino logs |
-| Database | PostgreSQL 16, Prisma 7 ORM (TS query compiler + `pg` adapter), SQL migrations with CHECK constraints, partial unique index, append-only triggers |
-| Planning / analytics | Python 3, FastAPI, Pydantic v2, pytest + HTTPX |
-| Jobs & cache | Redis 7, BullMQ worker, durable `JobRecord` table |
-| Tests | Vitest + Supertest, pytest + HTTPX, Vitest + React Testing Library, Playwright |
-| DevOps | Docker, Docker Compose (health checks, volumes, one-shot migrate job), nginx, GitHub Actions (CI + approval-gated deploy), OpenAPI 3 + Swagger UI, Postman |
+| Frontend | Next.js 15, React 19, TypeScript, Tailwind CSS, TanStack Query v5, Zod, Recharts, Lucide Icons |
+| Core API | Node.js 22, Express 4, TypeScript, Zod, JWT authentication, rotating refresh tokens, RBAC, Pino |
+| Database | PostgreSQL 16, Prisma 7, PostgreSQL adapter, SQL migrations, constraints and triggers |
+| Planning & Analytics | Python 3, FastAPI, Pydantic v2 |
+| Background Jobs & Cache | Redis 7, BullMQ, durable JobRecord table |
+| API Testing | Vitest, Supertest |
+| Python Testing | pytest, HTTPX |
+| Frontend Testing | Vitest, React Testing Library |
+| End-to-End Testing | Playwright |
+| DevOps & Infrastructure | Docker, Docker Compose, Nginx, GitHub Actions |
+| API Documentation | OpenAPI 3, Swagger UI, Postman |
 
-## Architecture
+---
+
+## System Architecture
+
+SupplySphere follows a modular full-stack architecture.
+
+The Express API owns business logic and persistent data. The Python FastAPI service handles planning and analytics calculations. Redis supports caching and background jobs, while PostgreSQL acts as the primary system of record.
+
 ```mermaid
 flowchart LR
-  B[Browser] --> N[nginx TLS] --> W[Next.js web]
-  W -- /api/v1 --> A[Express API<br/>business rules · RBAC · ledger]
-  A --> P[(PostgreSQL<br/>system of record)]
-  A --> R[(Redis<br/>queue · cache)]
-  K[Worker] --> R & P
-  A -- dataset → result --> F[FastAPI planning<br/>MRP · analytics · stateless]
-  K -. idempotent .-> S[Supplier API mock]
-  A -. idempotent .-> C[Carrier mock]
-  C -. HMAC webhook .-> A
-```
-* **Express owns all data**; the FastAPI service is pure computation (no DB access), so there is exactly one owner per entity. If planning is down, only `/planning` and `/analytics` degrade (503); transactions keep working.
-* **Concurrency-safe stock**: reservations are conditional atomic `UPDATE … WHERE onHand − reserved ≥ qty`, all-or-nothing per work order, locks in a fixed order, backed by DB CHECK constraints.
-* Full write-up with request sequence, ER diagram, concurrency, idempotency, security and trade-offs: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**. Rendered diagrams: [`docs/diagrams/`](docs/diagrams) (architecture, ER, request sequence, data flow — `.svg` + `.mmd`).
+    B[Browser] --> N[Nginx / TLS]
+    N --> W[Next.js Web Application]
 
-## Folder structure
+    W -->|REST API| A[Express API]
+
+    A --> P[(PostgreSQL)]
+    A --> R[(Redis)]Redis)]
+
+    K[BullMQ Worker] --> R
+    K --> P
+
+    A -->|Planning requests| F[FastAPI Planning and Analytics]
+
+    A -.->|Supplier integration mock| S[Supplier API]
+    A -.->|Carrier integration mock| C[Carrier API]
+
+    C -.->|Signed webhook| A
 ```
+
+### Architecture Principles
+
+- **Single data ownership:** Express owns persistent business entities. FastAPI is stateless and performs computation without directly accessing the database.
+- **Inventory consistency:** Stock movements are maintained through an append-only stock ledger.
+- **Concurrency safety:** Material reservations use conditional atomic database updates and transactional operations.
+- **Role-based authorization:** API access is controlled through permissions, warehouse scopes and approval limits.
+- **Service isolation:** If the planning service is unavailable, planning and analytics functionality can degrade independently from core procurement and inventory transactions.
+- **Background processing:** Redis and BullMQ support asynchronous jobs, with job records persisted in PostgreSQL.
+
+For detailed design decisions, request sequences, entity relationships, security controls, concurrency handling and trade-offs, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+Architecture, ER, request-sequence and data-flow diagrams are available in [docs/diagrams/](docs/diagrams/).
+
+---
+
+## Project Structure
+
+```text
 supplysphere/
+│
 ├── apps/
-│   ├── api/                      Express API + worker
-│   │   ├── prisma/               schema.prisma · migrations/ · seed.ts
-│   │   ├── scripts/              migrate.ts (Prisma-compatible runner) · schema-to-sql.py
+│   ├── api/
+│   │   ├── prisma/
+│   │   │   ├── schema.prisma
+│   │   │   ├── migrations/
+│   │   │   └── seed.ts
+│   │   ├── scripts/
 │   │   ├── src/
-│   │   │   ├── lib/              auth/RBAC · stock engine · jobs · adapters (mocks) · idempotency · audit · units
-│   │   │   ├── modules/          auth · masterdata · suppliers · purchasing · inventory · bom · production
-│   │   │   │                     quality · dispatch · planning(+analytics) · integrations · ops · dashboard
-│   │   │   ├── app.ts server.ts worker.ts
-│   │   └── tests/                Vitest + Supertest suites (incl. capstone & incidents)
-│   └── web/                      Next.js app
-│       ├── src/app/              one folder per screen (dashboard, purchase-orders, inventory, work-orders, …)
-│       ├── src/components/       DataTable · AppShell · FlowBoard · Scanner · TraceView · forms · overlays
-│       └── e2e/                  Playwright flows
-├── services/planning/            FastAPI: app/ (models, planning, analytics) · tests/ · benchmark.py · sample_data/
-├── docs/                         ARCHITECTURE · INCIDENTS · PLANNING · GOVERNANCE · DEPLOYMENT · TEST_REPORT
-│                                 openapi.yaml · postman/ · diagrams/ · screenshots/ · test-results/
-├── infra/                        nginx · prod compose overlay · backup/restore/deploy scripts · prometheus
-├── .github/                      workflows (ci, deploy) · CODEOWNERS · PR & incident templates
-├── scripts/gen-api-docs.mjs      generates OpenAPI + Postman from one route table
-├── docker-compose.yml · .env.example
+│   │   │   ├── lib/
+│   │   │   ├── modules/
+│   │   │   ├── app.ts
+│   │   │   ├── server.ts
+│   │   │   └── worker.ts
+│   │   └── tests/
+│   │
+│   └── web/
+│       ├── src/
+│       │   ├── app/
+│       │   └── components/
+│       └── e2e/
+│
+├── services/
+│   └── planning/
+│       ├── app/
+│       │   ├── models.py
+│       │   ├── planning.py
+│       │   └── analytics.py
+│       ├── tests/
+│       ├── sample_data/
+│       └── benchmark.py
+│
+├── docs/
+│   ├── ARCHITECTURE.md
+│   ├── DEPLOYMENT.md
+│   ├── GOVERNANCE.md
+│   ├── INCIDENTS.md
+│   ├── PLANNING.md
+│   ├── TEST_REPORT.md
+│   ├── diagrams/
+│   ├── screenshots/
+│   ├── test-results/
+│   ├── evidence/
+│   ├── postman/
+│   └── openapi.yaml
+│
+├── infra/
+│   ├── nginx/
+│   ├── backup/
+│   ├── scripts/
+│   └── monitoring/
+│
+├── scripts/
+│   └── gen-api-docs.mjs
+│
+├── .github/
+│   └── workflows/
+│       ├── ci.yml
+│       └── deploy.yml
+│
+├── docker-compose.yml
+├── .env.example
+├── .dockerignore
+└── README.md
 ```
 
-## Database design
-34 tables. Core: `Plant → Warehouse → Bin`, `Item`, `Unit/UnitConversion`, `Supplier`, `PurchaseOrder(+Line)`, `GoodsReceipt(+Line)`, `StockBalance` (on hand / reserved per item × warehouse), `StockLot` (FIFO lots, quarantine/available/rejected), `StockLedger` (append-only movements), `Bom(+Line)` with versions, `WorkCenter`, `WorkOrder`, `MaterialReservation`, `MaterialConsumption` (lot → batch genealogy), `ProductionBatch`, `QualityInspection`, `DispatchOrder(+Line)`, `Shipment`; support: `User/UserWarehouse/RefreshToken`, `AuditLog`, `IdempotencyRecord`, `JobRecord`, `IntegrationEvent`, `DemandHistory`, `DowntimeEvent`.
-DB-enforced rules: no negative stock, reserved ≤ on hand, one receipt per delivery note per PO, one active BOM per product, append-only ledger & audit, positive quantities. ER diagram: [docs/diagrams/er-diagram.svg](docs/diagrams/er-diagram.svg).
+---
 
-## Run it
+## Database Design
 
-### Option A — Docker Compose (recommended)
-```bash
-cp .env.example .env        # then replace every change-me value (openssl rand -base64 48)
-docker compose up --build
-```
-| URL | What |
+SupplySphere uses PostgreSQL as its primary database, with **34 tables** covering procurement, inventory, production, quality, dispatch, authentication and operations.
+
+### Core Entities
+
+| Domain | Main Entities |
 |---|---|
-| http://localhost:3000 | Web app |
-| http://localhost:4000/api/docs | Swagger UI (Express API) |
-| http://localhost:8000/docs | Planning service OpenAPI |
-| http://localhost:4000/ready · /metrics | Readiness · Prometheus metrics |
+| Organization | Plant, Warehouse, Bin |
+| Master Data | Item, Unit, UnitConversion, Supplier |
+| Procurement | PurchaseOrder, PurchaseOrderLine |
+| Goods Receipt | GoodsReceipt, GoodsReceiptLine |
+| Inventory | StockBalance, StockLot, StockLedger |
+| Production | BOM, BOMLine, WorkCenter, WorkOrder |
+| Material Planning | MaterialReservation, MaterialConsumption |
+| Manufacturing | ProductionBatch |
+| Quality | QualityInspection |
+| Dispatch | DispatchOrder, DispatchOrderLine, Shipment |
+| Authentication | User, UserWarehouse, RefreshToken |
+| Operations | AuditLog, IdempotencyRecord, JobRecord, IntegrationEvent, DemandHistory, DowntimeEvent |
 
-Startup order is enforced by health checks: Postgres & Redis → `migrate` one-shot (migrations + synthetic seed when `SEED_DEMO=true`) → planning → API & worker → web. Data persists in the `pgdata` / `redisdata` volumes. Compose refuses to start without the required secrets.
+### Database-Level Integrity
 
-### Option B — local processes
-Prerequisites: Node 22, Python 3.11+, PostgreSQL 16, Redis 7.
+The database enforces important business rules:
+
+- Stock quantities cannot become negative.
+- Reserved quantities cannot exceed available on-hand quantities.
+- A purchase order cannot receive the same delivery note more than once.
+- Only one active BOM is allowed per product.
+- Stock ledger and audit records are append-only.
+- Quantity constraints prevent invalid or non-positive movements.
+
+The entity relationship diagram is available here:
+
+[View ER Diagram](docs/diagrams/er-diagram.svg)
+
+---
+
+## Getting Started
+
+### Prerequisites
+
+For the recommended Docker setup:
+
+- Docker Desktop
+- Docker Compose
+- Git
+
+For running services individually:
+
+- Node.js 22
+- Python 3.11+
+- PostgreSQL 16
+- Redis 7
+
+### Option A — Run with Docker Compose (Recommended)
+
+**1. Clone the repository**
+
 ```bash
-# 1. Planning service
-cd services/planning && pip install -r requirements-dev.txt
+git clone https://github.com/khushbu12121/supplysphere.git
+cd supplysphere
+```
+
+**2. Create the environment file**
+
+Windows PowerShell:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Linux/macOS:
+
+```bash
+cp .env.example .env
+```
+
+**3. Configure environment variables**
+
+Open `.env` and replace all placeholder `change-me` values with secure values.
+
+Generate secrets using:
+
+```bash
+openssl rand -base64 48
+```
+
+Do not commit `.env` or any file containing real credentials.
+
+**4. Build and start the application**
+
+```bash
+docker compose up --build -d
+```
+
+**5. Check running services**
+
+```bash
+docker compose ps
+```
+
+### Application URLs
+
+The current Docker Compose configuration publishes the services on the following host ports:
+
+| URL | Description |
+|---|---|
+| http://localhost:3015 | Next.js Web Application |
+| http://localhost:4015/api/docs | Express API Swagger UI |
+| http://localhost:8015/docs | FastAPI Planning Documentation |
+| http://localhost:4015/ready | API Readiness |
+| http://localhost:4015/metrics | Prometheus Metrics |
+
+The Compose configuration manages PostgreSQL, Redis, database migration, planning, API, worker and web services.
+
+Startup dependencies use health checks so that the application services start after their required dependencies are ready.
+
+Persistent data is stored in Docker volumes.
+
+### Option B — Run Services Individually
+
+This option requires PostgreSQL and Redis to be running separately.
+
+**1. Start the Planning Service**
+
+```bash
+cd services/planning
+pip install -r requirements-dev.txt
 uvicorn app.main:app --port 8000
-
-# 2. API (new terminal)
-cd apps/api && npm ci
-cp ../../.env.example .env          # local DATABASE_URL / REDIS_URL / PLANNING_SERVICE_URL
-npx prisma generate                 # generates the typed client into src/generated
-npm run migrate                     # applies prisma/migrations (or: npm run migrate:prisma)
-npm run seed                        # synthetic demo data (wipes the dev database)
-npm run dev                         # http://localhost:4000
-npm run worker:dev                  # optional: background worker (otherwise jobs run inline)
-
-# 3. Web (new terminal)
-cd apps/web && npm ci && npm run dev   # http://localhost:3000 (proxies /api/v1 to :4000)
 ```
 
-## Demo users
-All synthetic. Password for every account: **`SupplySphere@2026`**. The login page lists them for one-click fill.
+**2. Start the API**
 
-| Role | Email | Scope / limits |
-|---|---|---|
-| Admin | admin@supplysphere.test | everything, all plants |
-| Procurement officer | procurement@supplysphere.test | Pune + Chennai, approves ≤ ₹2,50,000 |
-| Procurement officer 2 | buyer2@supplysphere.test | Pune, approves ≤ ₹1,00,000 |
-| Finance officer | finance@supplysphere.test | all plants, approves ≤ ₹50,00,000, audit trail |
-| Warehouse operator | warehouse@supplysphere.test | **Pune only** |
-| Warehouse operator | warehouse.chennai@supplysphere.test | **Chennai only** |
-| Production planner | planner@supplysphere.test | BOMs, MRP, work orders |
-| Quality inspector | quality@supplysphere.test | inspections, holds, releases, scrap |
-| Supplier | supplier@supplysphere.test | Deccan Alloys portal — own sent POs only |
+Open another terminal:
 
-Seed scenario: *Voltara Mobility* builds e-bikes (frames and battery packs as semi-finished goods) in Pune and 1HP pumps in Chennai; 7 suppliers with realistic delivery/quality history (one blocked, one on hold, one with a flaky API), 16 POs in every state, work orders in every state including one FAILED, batches released / on hold / rejected, dispatches in transit and delivered, 12 months of demand history and 30 days of downtime. Every seeded stock movement goes through the inventory engine, so reconciliation is clean.
-
-## Workflows to try
-1. **Procure → stock** — *procurement*: New purchase order → Submit; *finance*: Approve (try *buyer2* on a large PO → limit refusal; try approving your own → SoD refusal); *procurement*: Send (sandbox supplier transmission job); *supplier*: Acknowledge with a date; *warehouse*: Receive goods → repeat the same delivery note → refused.
-2. **Plan → make** — *planner*: Planning › Shortages (battery cells for WO of 90 packs), Run MRP, Capacity; Work orders › plan → Reserve materials (try the 90-pack order: all-or-nothing refusal with shortages) → Release → Start → Record output.
-3. **Quality → ship** — *quality*: Pass → Release (or Hold/Reject with reason); *warehouse*: Dispatch › New dispatch order → Allocate (held batches are refused) → Ship → tracking.
-4. **Trace** — scan or type a batch number (e.g. from Quality) in the top scan box → Trace shows raw-material lots, GRNs, POs, suppliers and customers.
-5. **Operations** — *admin*: Operations & incidents (failed WO, supplier delays …), Inventory › Reconciliation, Audit trail, Integrations (CSV import/export, EDI ASN, job retry).
-
-## Tests
 ```bash
-cd apps/api && npm test                    # 91 Vitest+Supertest tests (needs Postgres; starts FastAPI itself)
-cd apps/api && npm run test:coverage
-cd services/planning && pytest             # 29 pytest/HTTPX tests
-cd services/planning && python benchmark.py 1000
-cd apps/web && npm test                    # 14 RTL tests
-cd apps/web && npm run e2e                 # 6 Playwright flows against a running, freshly seeded stack
-                                           # (PW_CHROME_PATH=/path/to/chrome to use an installed browser)
+cd apps/api
+npm ci
+npx prisma generate
+npm run migrate
+npm run seed
+npm run dev
 ```
-API tests use `TEST_DATABASE_URL` (default `postgresql://postgres:postgres@localhost:5432/supplysphere_test`), reset it with all migrations and reseed per suite.
 
-**Latest results (2026-12-04): 140 automated tests, all passing** — API 91 (91% statement coverage), planning 29 (98%), web 14, e2e 6. Details, what each suite proves, and defects found & fixed: **[docs/TEST_REPORT.md](docs/TEST_REPORT.md)**; raw logs in `docs/test-results/`.
+To start the background worker:
 
-## API documentation
-* Swagger UI: `/api/docs`; spec: [docs/openapi.yaml](docs/openapi.yaml) (94 operations, generated by `node scripts/gen-api-docs.mjs`; `contract.test.ts` fails if any Express route is undocumented).
-* Postman: [docs/postman/SupplySphere.postman_collection.json](docs/postman/SupplySphere.postman_collection.json) — run *Auth › Sign in* first; it stores the token.
-* Conventions: base `/api/v1`; `{data, meta}` responses; errors `{error:{code,message,details,requestId}}`; `X-Request-Id` on every response; pagination `page/pageSize(≤200)/q/sort/order`; `Idempotency-Key` on receipts and dispatch creation.
-* Key error codes: `INVALID_STATE_TRANSITION`, `INSUFFICIENT_MATERIAL`, `INSUFFICIENT_STOCK`, `DUPLICATE_RECEIPT`, `OVER_RECEIPT`, `QUALITY_HOLD`, `STOCK_MISMATCH`, `INVALID_BOM`, `SUPPLIER_BLOCKED`, `FORBIDDEN`, `DEPENDENCY_UNAVAILABLE`.
+```bash
+npm run worker:dev
+```
 
-## Assessment map
-| # | Assessment | Where |
+**3. Start the Frontend**
+
+Open another terminal:
+
+```bash
+cd apps/web
+npm ci
+npm run dev
+```
+
+The local development services use the default ports configured for the individual applications. Configure the database, Redis and planning-service environment variables before starting the API.
+
+> **Important:** `npm run seed` inserts synthetic demo data and resets the development database. Do not run it against a database containing data you need to preserve.
+
+---
+
+## Demo Accounts
+
+All accounts and operational data are synthetic.
+
+**Demo password:** `SupplySphere@2026`
+
+| Role | Email | Access |
 |---|---|---|
-| 1 | Manufacturing frontend | `apps/web` — role dashboards with material-flow board, 17 screens, tables with search/sort/pagination, forms with validation, confirm dialogs, toasts, loading/empty/error states, responsive; screenshots in `docs/screenshots` |
-| 2 | Backend APIs | `apps/api/src/modules/*` — 94 operations |
-| 3 | Supply chain database | `prisma/schema.prisma`, migrations, DB constraints & triggers, seed |
-| 4 | Industrial authorization | `lib/auth.ts` permission matrix, warehouse scope, supplier portal, approval limits + SoD, audited threshold-limited adjustments |
-| 5 | Python MRP & planning | `services/planning/app/planning.py`, `docs/PLANNING.md`, benchmark, sample I/O |
-| 6 | FastAPI operations analytics | `services/planning/app/analytics.py` + Reports screen |
-| 7 | Production workflow engine | `modules/production.ts`, `quality.ts`, `dispatch.ts`, `lib/stock.ts` |
-| 8 | Supply chain integrations | supplier API mock + job, carrier mock + signed webhook, scanner (keyboard wedge + camera BarcodeDetector), CSV import/export, EDI 850/856-style |
-| 9 | Docker stack | `docker-compose.yml`, 3 Dockerfiles, health checks, volumes, worker, migrate job, nginx profile |
-| 10 | Git domain governance | `docs/GOVERNANCE.md`, `.github/CODEOWNERS`, PR/incident templates, commitlint |
-| 11 | CI/CD | `.github/workflows/ci.yml`, `deploy.yml` (staging → approval → production) |
-| 12 | Inventory & production testing | `apps/api/tests/*` (concurrency, BOM/unit math, duplicates, traceability, holds) |
-| 13 | API documentation | OpenAPI + Swagger + Postman + contract test |
-| 14 | Deployment | `docs/DEPLOYMENT.md`, prod overlay, deploy/backup/restore scripts, monitoring config |
-| 15 | Incident simulation | `docs/INCIDENTS.md`, `/operations` console, tests in `planning-ops.test.ts` |
-| ★ | Capstone (competing orders) | `production.test.ts › CAPSTONE`, `ARCHITECTURE.md §4` |
+| Admin | admin@supplysphere.test | All operations and plants |
+| Procurement Officer | procurement@supplysphere.test | Pune and Chennai; approval limit ₹2,50,000 |
+| Procurement Officer 2 | buyer2@supplysphere.test | Pune; approval limit ₹1,00,000 |
+| Finance Officer | finance@supplysphere.test | All plants; approval limit ₹50,00,000 |
+| Warehouse Operator | warehouse@supplysphere.test | Pune warehouse |
+| Warehouse Operator | warehouse.chennai@supplysphere.test | Chennai warehouse |
+| Production Planner | planner@supplysphere.test | BOM, MRP and work orders |
+| Quality Inspector | quality@supplysphere.test | Inspections, holds, releases and scrap |
+| Supplier | supplier@supplysphere.test | Own supplier portal and purchase orders |
 
-## Deployment (future use)
-Not performed. See **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)**: single-VM topology behind nginx/TLS with private Postgres/Redis, immutable images from GHCR, approval-gated production, migrations as a one-shot job before rollout with automatic rollback, verified backups (`infra/scripts/backup.sh`) and scratch-DB restore with ledger integrity check (`restore.sh`), Prometheus metrics and alert suggestions.
+The login screen also provides demo-account selection for convenient testing.
 
-## Known limitations and mocked integrations
-| Area | Status |
+### Seed Scenario
+
+The demo environment represents Voltara Mobility, a manufacturer producing e-bikes and industrial pumps across Pune and Chennai.
+
+It includes:
+
+- Suppliers with different delivery and quality histories.
+- Purchase orders in different lifecycle states.
+- Work orders in multiple states, including a failed order.
+- Production batches that are released, on hold or rejected.
+- Dispatch orders in transit and delivered.
+- Historical demand and downtime records.
+- Inventory transactions maintained through the stock engine.
+
+This synthetic scenario supports testing of procurement, production, quality and inventory workflows.
+
+---
+
+## Key Workflows
+
+### 1. Procurement to Inventory
+
+1. Create a purchase order using the procurement account.
+2. Submit it for approval.
+3. Approve it using the finance account.
+4. Send the purchase order through the supplier integration mock.
+5. Acknowledge the order from the supplier portal.
+6. Receive goods through the warehouse account.
+7. Attempt to reuse the same delivery note to verify duplicate-receipt protection.
+
+### 2. Material Planning and Production
+
+1. Open Planning and review material shortages.
+2. Run MRP.
+3. Review production capacity.
+4. Create or open a work order.
+5. Reserve required materials.
+6. Test an order with insufficient material to verify all-or-nothing reservation.
+7. Release and start the work order.
+8. Record production output.
+
+### 3. Quality and Dispatch
+
+1. Open a production batch.
+2. Perform a quality inspection.
+3. Pass, hold or reject the batch with a reason.
+4. Attempt to allocate a held batch and verify that allocation is refused.
+5. Create a dispatch order.
+6. Allocate finished goods.
+7. Ship the order and review tracking information.
+
+### 4. Batch Traceability
+
+Use the batch scan box to search for a production batch.
+
+The traceability view connects production batches to:
+
+- Raw material lots.
+- Goods receipts.
+- Purchase orders.
+- Suppliers.
+- Finished goods.
+- Dispatches and customer shipments.
+
+### 5. Operations and Incident Management
+
+The Operations section supports operational review, incident investigation, system diagnostics and recovery.
+
+It provides visibility into:
+
+- Failed work orders and supplier delays.
+- Production backlog and planning status.
+- Inventory reconciliation and stock mismatches.
+- Audit trail and request correlation.
+- Integration events and background jobs.
+- Health checks, readiness and Prometheus metrics.
+- CSV import/export and EDI ASN processing.
+- Scanner-assisted batch investigation and traceability.
+- Controlled retry of failed integration jobs.
+
+See the dedicated [Incident Simulation and Recovery](#incident-simulation-and-recovery) section for the implemented failure scenarios and recovery behavior.
+
+---
+
+## Incident Simulation and Recovery
+
+**Assessment 15 — Incident Simulation**
+
+SupplySphere implements incident scenarios that exercise the operational failure lifecycle:
+
+**Reproduce → Detect → Contain → Resolve/Recover → Regression Test**
+
+The scenarios cover inventory integrity, production failures, supplier reliability, planning-service availability and integration recovery.
+
+### Implemented Incident Scenarios
+
+| # | Incident | Simulation, Detection and Recovery |
+|---|---|---|
+| 1 | **Stock Mismatch** | Simulates an out-of-band database stock modification. Inventory reconciliation detects the discrepancy, unsafe stock issues are blocked, and resolution is verified. |
+| 2 | **Incorrect BOM** | Simulates an incorrect BOM or unit configuration. The incident workflow flags the problem and prevents material reservation using the invalid BOM. |
+| 3 | **Failed Work Order** | Simulates production failure. Material reservations are released and the work order supports recovery of the remaining production quantity. |
+| 4 | **Supplier Delay** | Represents delayed supplier activity in the operational incident context so procurement and production impact can be reviewed. |
+| 5 | **Production Backlog** | Exposes outstanding production workload for planning, capacity and operational review. |
+| 6 | **Flaky Supplier API** | Simulates transient supplier integration failures, retry exhaustion, a job entering `FAILED` state and controlled retry-based recovery. |
+| 7 | **Planning Service Outage** | Simulates FastAPI unavailability. Planning and analytics return a safe `503` response while core transactional APIs continue to work. |
+
+### Incident Handling and Recovery Capabilities
+
+**Inventory integrity**
+- Detects stock discrepancies through reconciliation.
+- Blocks unsafe inventory issues when a mismatch exists.
+- Supports investigation of inventory movements and ledger history.
+
+**Production incident handling**
+- Identifies failed work orders.
+- Releases material reservations on failure.
+- Supports recovery of remaining production quantities.
+- Flags incorrect BOM configurations before unsafe reservations.
+- Provides production backlog visibility for operational review.
+
+**Supplier and integration resilience**
+- Simulates supplier API failures.
+- Tracks failed background integration jobs.
+- Supports controlled retry after transient failures.
+- Uses idempotent integration handling to reduce duplicate processing.
+- Provides visibility into supplier-delay scenarios.
+
+**Service availability and diagnostics**
+- Provides health and readiness checks.
+- Exposes Prometheus metrics.
+- Uses request correlation IDs for diagnostics.
+- Gracefully isolates planning-service failures from core transactional operations.
+- Returns structured API errors for failed requests.
+
+**Operational investigation**
+- Audit trail inspection.
+- Inventory reconciliation.
+- Integration event review.
+- Background job monitoring and retry.
+- CSV and EDI ASN processing.
+- Scanner-based batch lookup and traceability.
+
+### Automated Incident Verification
+
+The automated tests verify important incident behaviors, including:
+
+- Stock mismatch detection, unsafe issue prevention and resolution.
+- Incorrect BOM detection and reservation blocking.
+- Failed work-order reservation release and recovery.
+- Supplier delay and production backlog scenarios.
+- Flaky supplier API failure followed by controlled retry and successful recovery.
+- Planning-service outage with safe `503` behavior while transactional APIs remain functional.
+
+**Implementation and documentation:**
+
+- `docs/INCIDENTS.md`
+- `apps/api/tests/planning-ops.test.ts`
+- Related procurement and production regression suites.
+
+The Operations console provides the user-facing interface for investigating operational issues, while the API tests verify the underlying detection, safety and recovery behavior.
+
+---
+
+## Testing and Verification
+
+SupplySphere includes automated testing at the API, planning-service, frontend and end-to-end levels.
+
+### Test Suites
+
+| Component | Framework | Tests | Result |
+|---|---|---:|---|
+| Core API | Vitest + Supertest | 91 | Passed |
+| Planning Service | pytest + HTTPX | 29 | Passed |
+| Frontend | Vitest + React Testing Library | 14 | Passed |
+| End-to-End | Playwright | 6 | Passed |
+| **Total** | | **140** | **Passed** |
+
+### Latest API Coverage
+
+The full API coverage run completed successfully on December 4, 2026.
+
+| Metric | Coverage |
+|---|---:|
+| Statements | 90.84% |
+| Branches | 77.84% |
+| Functions | 93.26% |
+| Lines | 90.84% |
+
+### GitHub Actions — Latest CI Verification
+
+**CI Pipeline: Successful**
+
+The SupplySphere GitHub Actions CI workflow completed successfully on **December 5, 2026**.
+
+| Detail | Result |
 |---|---|
-| Supplier API | **Sandbox mock** in-process (`lib/adapters.ts`): deterministic confirmations, idempotency keys, injectable transient failures (`MOCK_FAILURE_RATE`, `apiEndpoint: mock://flaky`). No real supplier is contacted. |
-| Shipping carrier | **Sandbox mock**: label/tracking numbers, simulated tracking progression, HMAC-signed webhook contract. No real shipments. |
-| EDI | Simplified X12-inspired 850/856 segments — **not** certified X12/EDIFACT. |
-| Barcode/QR | Hardware scanners (keyboard wedge) and manual entry work everywhere; camera scanning uses the browser `BarcodeDetector` API (Chromium-based browsers). Labels are not printed. |
-| Prisma migrations | Hand-written SQL in Prisma's folder format applied by `scripts/migrate.ts` (records Prisma-compatible checksums). Prisma CLI `migrate dev` was unavailable in the build sandbox; `prisma migrate deploy` works on a normal machine. |
-| Docker | Compose and Dockerfiles validated (`docker compose config`) and every container command run as a process, but images were **not built** here (no Docker daemon in the sandbox). |
-| CI/CD | Workflows written and syntax-checked, never executed (no remote, by instruction). |
-| Production order BOM explosion | Single-level per work order (semi-finished goods have their own work orders); MRP plans multi-level. |
-| Units | Linear conversions only (KG/G, M/CM, L/ML); no item-specific pack conversions. |
-| Currency | Single currency (INR). |
-| Auth hardening | Refresh token in `sessionStorage` (XSS trade-off documented); add a strict CSP or httpOnly-cookie BFF for production; no MFA/SSO. |
-| Analytics | Computed on request (60 s cache for supplier performance); no data warehouse. |
+| Workflow | CI |
+| Run | #8 |
+| Commit | `1749cf1` |
+| Branch | `main` |
+| Overall status | **Success** |
+| Total duration | 4 minutes 40 seconds |
 
-All data is synthetic. No real credentials or personal data are included.
+All six CI jobs completed successfully:
+
+| CI Job | Result |
+|---|---|
+| API — Typecheck, migrations and tests | Passed |
+| Planning — pytest and benchmark | Passed |
+| Web — Typecheck, unit tests and build | Passed |
+| Security scans | Passed |
+| Docker images build | Passed |
+| End-to-end — Docker Compose and Playwright | Passed |
+
+The E2E workflow uses `http://localhost:3015`, matching the web service's Docker Compose host port.
+
+The pipeline also builds Docker images and performs security checks.
+
+**Note:** CI success confirms that the automated workflow passed. It does not mean the application has been deployed to a production environment.
+
+### Run Tests
+
+**API tests**
+
+```bash
+cd apps/api
+npm test
+```
+
+**API tests with coverage**
+
+```bash
+npm run test:coverage
+```
+
+**Planning service tests**
+
+```bash
+cd services/planning
+pytest
+```
+
+**Planning benchmark**
+
+```bash
+python benchmark.py 1000
+```
+
+**Frontend tests**
+
+```bash
+cd apps/web
+npm test
+```
+
+**Playwright end-to-end tests**
+
+```bash
+cd apps/web
+npm run e2e
+```
+
+API tests require a separate test database through `TEST_DATABASE_URL`. The test setup applies migrations and prepares synthetic test data.
+
+More information about test coverage, tested scenarios, defects found and fixes is documented in:
+
+[docs/TEST_REPORT.md](docs/TEST_REPORT.md)
+
+Raw test results and supporting evidence are available under `docs/test-results/`.
+
+---
+
+## API Documentation
+
+SupplySphere exposes REST APIs through the Express backend.
+
+- **API base path:** `/api/v1`
+- **Swagger UI:** `/api/docs`
+- **OpenAPI specification:** [docs/openapi.yaml](docs/openapi.yaml)
+- **Postman collection:** [docs/postman/SupplySphere.postman_collection.json](docs/postman/SupplySphere.postman_collection.json)
+
+The generated OpenAPI specification contains **94 documented operations** across 86 paths.
+
+### API Conventions
+
+- Standard response structure: `{ data, meta }`.
+- Standard error structure: `{ error: { code, message, details, requestId } }`.
+- `X-Request-Id` is included in API responses.
+- Pagination supports `page`, `pageSize`, `q`, `sort` and `order`.
+- Maximum page size: 200.
+- Idempotency keys are supported on receipt and dispatch creation operations.
+
+### Important Error Codes
+
+- `INVALID_STATE_TRANSITION`
+- `INSUFFICIENT_MATERIAL`
+- `INSUFFICIENT_STOCK`
+- `DUPLICATE_RECEIPT`
+- `OVER_RECEIPT`
+- `QUALITY_HOLD`
+- `STOCK_MISMATCH`
+- `INVALID_BOM`
+- `SUPPLIER_BLOCKED`
+- `FORBIDDEN`
+- `DEPENDENCY_UNAVAILABLE`
+
+The Postman collection includes organized API requests. Run **Auth → Sign in** first to populate the authentication token.
+
+---
+
+## Assessment Mapping
+
+The following table maps the technical assessment areas to their implementation locations.
+
+| # | Assessment Area | Implementation |
+|---|---|---|
+| 1 | Manufacturing Frontend | `apps/web` — dashboards, operational screens, tables, forms and responsive layouts |
+| 2 | Backend APIs | `apps/api/src/modules/` — 94 documented operations |
+| 3 | Supply Chain Database | Prisma schema, SQL migrations, constraints, triggers and seed data |
+| 4 | Industrial Authorization | Authentication, RBAC, warehouse scopes, supplier portal, approval limits and segregation of duties |
+| 5 | Python MRP and Planning | `services/planning/app/planning.py`, benchmark and sample data |
+| 6 | Operations Analytics | `services/planning/app/analytics.py` and frontend reports |
+| 7 | Production Workflow Engine | Production, quality, dispatch and stock modules |
+| 8 | Supply Chain Integrations | Supplier and carrier mocks, signed webhooks, CSV, EDI and scanner support |
+| 9 | Docker Stack | Dockerfiles, Compose, health checks, volumes, worker and migration service |
+| 10 | Git Domain Governance | `docs/GOVERNANCE.md`, CODEOWNERS, PR templates and commitlint |
+| 11 | CI/CD | `.github/workflows/ci.yml` and `.github/workflows/deploy.yml` |
+| 12 | Inventory and Production Testing | API suites covering concurrency, BOM calculations, duplicates, traceability and quality holds |
+| 13 | API Documentation | OpenAPI, Swagger UI, Postman and contract tests |
+| 14 | Deployment | `docs/DEPLOYMENT.md`, production Compose overlay, backup/restore scripts and monitoring configuration |
+| 15 | Incident Simulation and Recovery | `docs/INCIDENTS.md`, Operations console, stock mismatch detection and containment, incorrect-BOM blocking, failed work-order recovery, supplier-delay and production-backlog scenarios, flaky supplier API retry, planning-outage graceful degradation and regression tests |
+| ★ | Capstone Scenario | Competing production orders, stock allocation and concurrency tests |
+
+**Assessment 14 note:** Deployment architecture, configuration and operational scripts are included, but a production/cloud deployment has not been performed.
+
+---
+
+## Deployment
+
+**Production deployment has not been performed.**
+
+Deployment configuration is prepared for future use and documented in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
+The planned deployment design includes:
+
+- Single-VM application topology behind Nginx and TLS.
+- Private PostgreSQL and Redis services.
+- Immutable container images.
+- GitHub Actions deployment workflow.
+- Staging and approval-gated production rollout.
+- Migration execution before application rollout.
+- Backup and restore scripts.
+- Prometheus metrics and monitoring configuration.
+
+The deployment workflow is maintained separately from the regular CI workflow. A successful local build or CI run does not mean the application has been deployed to production.
+
+---
+
+## Known Limitations
+
+| Area | Current Implementation / Limitation |
+|---|---|
+| Supplier Integration | Sandbox mock with deterministic confirmations, idempotency keys and configurable transient failures. No real supplier system is contacted. |
+| Shipping Carrier | Sandbox carrier mock with simulated tracking and HMAC-signed webhook contract. No real shipments are created. |
+| EDI | Simplified X12-inspired 850/856 segments. Not certified X12 or EDIFACT integration. |
+| Barcode and QR | Manual entry and keyboard-wedge scanners are supported. Camera scanning uses the browser BarcodeDetector API and is dependent on browser support. |
+| Production BOM Explosion | Work-order production explosion is single-level. Multi-level planning is handled by MRP. |
+| Unit Conversion | Linear conversions such as KG/G, M/CM and L/ML are supported. Item-specific pack conversions are not included. |
+| Currency | Single-currency implementation using INR. |
+| Authentication Hardening | Refresh token is stored in sessionStorage. A strict CSP or httpOnly-cookie BFF is recommended for production. MFA and SSO are not implemented. |
+| Analytics | Calculated on request with caching for selected metrics. A separate data warehouse is not implemented. |
+| Deployment | Production deployment is not performed. Deployment configuration is provided for future use. |
+
+---
+
+## Project Information
+
+**Project:** SupplySphere — Procurement, Warehouse, Production Planning & Quality Management Platform
+
+**Assessment:** Project 15 Technical Assessment
+
+**Implementation:** Next.js, Express, FastAPI, PostgreSQL, Redis and Docker
+
+**Repository:** https://github.com/khushbu12121/supplysphere
+
+All demo users, suppliers, purchase orders, inventory movements and business records are synthetic. No real customer data or production credentials are included.
