@@ -18,6 +18,8 @@ COPY --from=build --chown=app /app/apps/api/dist ./dist
 COPY --from=build --chown=app /app/apps/api/prisma ./prisma
 COPY --from=build --chown=app /app/apps/api/package.json ./package.json
 COPY --chown=app docs/openapi.yaml /app/docs/openapi.yaml
+# Runtime executes Node directly; npm/npx are only needed in the build stage.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 USER app
 EXPOSE 4000
 HEALTHCHECK --interval=15s --timeout=3s --start-period=20s --retries=5 CMD curl -fsS http://localhost:4000/health || exit 1
