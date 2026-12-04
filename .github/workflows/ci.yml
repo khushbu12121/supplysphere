@@ -86,6 +86,7 @@ jobs:
       POSTGRES_PASSWORD: ci-only-password
       JWT_ACCESS_SECRET: ci-only-jwt-secret-not-for-production-use
       SHIPPING_WEBHOOK_SECRET: ci-only-webhook-secret
+      E2E_BASE_URL: http://localhost:3015
       LOGIN_RATE_LIMIT: "1000"
     steps:
       - uses: actions/checkout@v4
