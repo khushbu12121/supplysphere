@@ -81,7 +81,7 @@ jobs:
   e2e:
     name: End-to-end (docker compose + Playwright)
     needs: [api, web, planning]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       POSTGRES_PASSWORD: ci-only-password
       JWT_ACCESS_SECRET: ci-only-jwt-secret-not-for-production-use
